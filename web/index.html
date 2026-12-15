@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SyncFlow 文件同步工具</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="logo">⇄</span>
+    <div><strong>SyncFlow</strong><small>文件同步工具 · 本地运行</small></div>
+  </div>
+  <div class="top-actions">
+    <span id="bgBadge" class="badge">后台监控中</span>
+    <button id="btnSyncAll" class="btn primary">全部同步</button>
+    <button id="btnPreviewAll" class="btn">预览全部</button>
+    <button id="btnToggleBg" class="btn">暂停后台</button>
+  </div>
+</header>
+
+<main class="layout">
+  <section class="panel tasks">
+    <div class="panel-head">
+      <h2>同步任务 <span id="taskCount" class="muted"></span></h2>
+      <button id="btnNew" class="btn primary small">+ 新建</button>
+    </div>
+    <div id="taskList" class="task-list"></div>
+    <div class="panel-foot" id="taskStats"></div>
+  </section>
+
+  <section class="panel content">
+    <nav class="tabs">
+      <button data-tab="detail" class="tab active">任务详情</button>
+      <button data-tab="logs" class="tab">运行日志</button>
+      <button data-tab="settings" class="tab">全局设置</button>
+      <button data-tab="help" class="tab">使用说明</button>
+    </nav>
+
+    <div id="tab-detail" class="tabpage active">
+      <div id="detailEmpty" class="empty">
+        <div class="empty-icon">⇄</div>
+        <p>还没有同步任务</p>
+        <span>点击左上角「+ 新建」开始配置两个目录</span>
+      </div>
+      <div id="detailBody" class="hidden">
+        <div class="detail-head">
+          <div>
+            <h2 id="dName"></h2>
+            <p id="dMode" class="muted"></p>
+          </div>
+          <div class="detail-actions">
+            <button id="btnSync" class="btn primary">立即同步</button>
+            <button id="btnPreview" class="btn">预览变更</button>
+            <button id="btnEdit" class="btn">编辑</button>
+            <button id="btnDel" class="btn danger-ghost">删除</button>
+          </div>
+        </div>
+        <div class="grid">
+          <div class="card"><h3>同步目录</h3><div id="dPaths" class="card-body"></div></div>
+          <div class="card"><h3>文件过滤</h3><div id="dFilters" class="card-body"></div></div>
+          <div class="card"><h3>处理策略</h3><div id="dPolicy" class="card-body"></div></div>
+          <div class="card"><h3>定时与实时</h3><div id="dSchedule" class="card-body"></div></div>
+          <div class="card"><h3>版本归档</h3><div id="dArchive" class="card-body"></div></div>
+          <div class="card"><h3>最近结果</h3><div id="dResult" class="card-body"></div></div>
+        </div>
+        <div class="open-dirs">
+          <button id="btnOpenA" class="btn ghost">打开目录 A</button>
+          <button id="btnOpenB" class="btn ghost">打开目录 B</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="tab-logs" class="tabpage">
+      <div class="log-tools">
+        <span class="muted">日志同时保存在 data/logs 目录</span>
+        <button id="btnClearLog" class="btn small">清空显示</button>
+      </div>
+      <div id="logBox" class="logbox"></div>
+    </div>
+
+    <div id="tab-settings" class="tabpage">
+      <h2>全局设置</h2>
+      <label class="check-row">
+        <input type="checkbox" id="setBg"> <span>启用后台监控（定时同步 + 实时检测）</span>
+      </label>
+      <label class="check-row">
+        <input type="checkbox" id="setConfirm"> <span>手动同步前弹出确认框</span>
+      </label>
+      <div class="form-row narrow">
+        <label>后台检查间隔（秒）</label>
+        <input type="number" id="setInterval" min="1" max="60" value="3">
+      </div>
+      <button id="btnSaveSettings" class="btn primary">保存设置</button>
+      <hr>
+      <h3>配置管理</h3>
+      <p class="muted">导出只包含任务配置，不包含被同步的文件内容。</p>
+      <div class="row-buttons">
+        <button id="btnExport" class="btn">导出配置</button>
+        <button id="btnImport" class="btn">导入配置</button>
+        <input type="file" id="importFile" accept=".json" class="hidden">
+        <button id="btnOpenData" class="btn">打开数据目录</button>
+      </div>
+    </div>
+
+    <div id="tab-help" class="tabpage">
+      <h2>使用说明</h2>
+      <div class="help">
+        <p>SyncFlow 是一个<strong>独立实现</strong>的文件夹同步工具，使用 Python 标准库编写，不依赖任何商业软件的代码或授权组件。</p>
+        <h3>核心功能</h3>
+        <ul>
+          <li><b>双向同步</b>：两边的变化互相同步；通过状态记录区分「新增文件」与「对方删除」。</li>
+          <li><b>单向同步</b>：A→B 或 B→A，源目录为唯一权威。</li>
+          <li><b>本地 / FTP / SFTP 直连</b>：任意一侧都可以是远程目录，也支持本地↔远程、远程↔远程互相同步。</li>
+          <li><b>冲突处理</b>：较新优先 / 始终以 A 为准 / 始终以 B 为准 / 跳过并记录。</li>
+          <li><b>删除策略</b>：同步删除 / 保留孤立文件 / 先归档再删除。</li>
+          <li><b>定时同步</b>：按间隔、每天或每周指定时间自动运行。</li>
+          <li><b>实时监控</b>：目录内容变化时自动触发同步。</li>
+          <li><b>文件过滤</b>：通配符包含/排除、隐藏文件、按大小过滤、白名单模式。</li>
+          <li><b>版本归档</b>：覆盖或删除前把原文件移入归档目录，按时间戳分目录保存。</li>
+          <li><b>干跑预览</b>：同步前先看将要执行的变更清单。</li>
+          <li><b>命令行</b>：<code>python main.py --list / --sync 名称 / --preview all</code></li>
+        </ul>
+        <h3>建议</h3>
+        <p>第一次使用请先「预览变更」，确认符合预期后再正式同步。重要数据请开启归档，并把删除策略设为「归档后删除」。归档目录不要放在同步目录内部。</p>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- 任务编辑弹窗 -->
+<div id="editorModal" class="modal hidden">
+  <div class="modal-box wide">
+    <div class="modal-head"><h2 id="editorTitle">新建同步任务</h2><button class="close" data-close="editorModal">×</button></div>
+    <div class="modal-body">
+      <fieldset><legend>基本信息</legend>
+        <div class="form-row"><label>任务名称</label><input id="fName" type="text" placeholder="例如：工作资料备份"></div>
+        <div class="form-row"><label>目录 A</label><div class="input-group"><input id="fA" type="text" placeholder="C:\path\to\A  或  sftp://user@host/path"><button class="btn small" data-pick="fA">选择…</button><button class="btn small" data-remote="fA">远程…</button></div></div>
+        <div class="form-row"><label>目录 B</label><div class="input-group"><input id="fB" type="text" placeholder="D:\path\to\B  或  ftp://user@host/path"><button class="btn small" data-pick="fB">选择…</button><button class="btn small" data-remote="fB">远程…</button></div></div>
+        <p class="hint">本地目录直接填路径；远程目录用 <code>ftp://</code> 或 <code>sftp://</code> 开头，也可点「远程…」生成。</p>
+        <div class="form-row"><label>同步模式</label><select id="fMode">
+          <option value="two_way">双向同步</option><option value="a_to_b">单向 A → B</option><option value="b_to_a">单向 B → A</option>
+        </select></div>
+        <label class="check-row"><input type="checkbox" id="fEnabled" checked> <span>启用此任务</span></label>
+      </fieldset>
+
+      <fieldset><legend>处理策略</legend>
+        <div class="form-row"><label>删除处理</label><select id="fDelete">
+          <option value="propagate">同步删除（一侧删除，另一侧也删除）</option>
+          <option value="keep">保留孤立文件（不传播删除）</option>
+          <option value="archive">归档后删除</option>
+        </select></div>
+        <div class="form-row"><label>冲突处理</label><select id="fConflict">
+          <option value="newest">较新的文件优先</option><option value="a_wins">始终以 A 为准</option>
+          <option value="b_wins">始终以 B 为准</option><option value="skip">跳过并记录</option>
+        </select></div>
+        <label class="check-row"><input type="checkbox" id="fHash" checked> <span>内容哈希二次校验（时间戳变了但内容相同不重复复制）</span></label>
+      </fieldset>
+
+      <fieldset><legend>版本归档</legend>
+        <label class="check-row"><input type="checkbox" id="fArchive"> <span>启用归档（覆盖或删除前先备份原文件）</span></label>
+        <div class="form-row"><label>归档目录</label><div class="input-group"><input id="fArcDir" type="text"><button class="btn small" data-pick="fArcDir">选择…</button></div></div>
+      </fieldset>
+
+      <fieldset><legend>定时与实时</legend>
+        <div class="form-row"><label>定时方式</label><select id="fSchedule">
+          <option value="disabled">不定时</option><option value="interval">按间隔</option>
+          <option value="daily">每天</option><option value="weekly">每周</option>
+        </select></div>
+        <div class="form-row"><label>每隔（分钟）</label><input id="fInterval" type="number" min="1" value="60"></div>
+        <div class="form-row"><label>时刻 HH:MM</label><input id="fTime" type="text" value="09:00" placeholder="09:00"></div>
+        <div class="form-row"><label>每周星期</label><div id="fDays" class="days"></div></div>
+        <label class="check-row"><input type="checkbox" id="fRealtime"> <span>实时监控目录变化并自动同步</span></label>
+        <div class="form-row"><label>检查间隔（秒）</label><input id="fRtInterval" type="number" min="2" value="10"></div>
+      </fieldset>
+
+      <fieldset><legend>文件过滤</legend>
+        <p class="hint">支持通配符 * ? [abc]，例如 <code>*.tmp</code>、<code>.git</code>、<code>Build/**</code>、<code>日志/</code></p>
+        <div class="filter-add">
+          <input id="fPattern" type="text" placeholder="输入规则，例如 *.tmp">
+          <select id="fKind"><option value="exclude">排除</option><option value="include">包含</option></select>
+          <select id="fTarget"><option value="both">两者</option><option value="file">仅文件</option><option value="dir">仅目录</option></select>
+          <button id="btnAddRule" class="btn small">添加</button>
+        </div>
+        <table class="rule-table"><thead><tr><th>类型</th><th>规则</th><th>适用</th><th></th></tr></thead><tbody id="ruleRows"></tbody></table>
+        <label class="check-row"><input type="checkbox" id="fIncludeOnly"> <span>仅同步命中「包含」规则的文件（白名单模式）</span></label>
+        <label class="check-row"><input type="checkbox" id="fHidden" checked> <span>排除隐藏文件和隐藏目录</span></label>
+        <div class="form-row narrow"><label>最大文件 MB（0 不限）</label><input id="fMaxSize" type="number" min="0" value="0"></div>
+      </fieldset>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" data-close="editorModal">取消</button>
+      <button id="btnSaveJob" class="btn primary">保存任务</button>
+    </div>
+  </div>
+</div>
+
+<!-- 目录选择弹窗 -->
+<div id="dirModal" class="modal hidden">
+  <div class="modal-box">
+    <div class="modal-head"><h2>选择目录</h2><button class="close" data-close="dirModal">×</button></div>
+    <div class="modal-body">
+      <div class="input-group"><input id="dirPath" type="text" placeholder="输入路径后回车"><button id="btnDirGo" class="btn small">前往</button></div>
+      <div class="dir-list" id="dirList"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" data-close="dirModal">取消</button>
+      <button id="btnDirPick" class="btn primary">选择当前目录</button>
+    </div>
+  </div>
+</div>
+
+<!-- 远程连接弹窗 -->
+<div id="remoteModal" class="modal hidden">
+  <div class="modal-box">
+    <div class="modal-head"><h2>配置远程目录</h2><button class="close" data-close="remoteModal">×</button></div>
+    <div class="modal-body">
+      <div class="form-row"><label>协议</label><select id="rProto">
+        <option value="sftp">SFTP（SSH，推荐）</option><option value="ftp">FTP</option>
+      </select></div>
+      <div class="form-row"><label>主机地址</label><input id="rHost" type="text" placeholder="例如 192.168.1.10 或 nas.example.com"></div>
+      <div class="form-row"><label>端口</label><input id="rPort" type="number" value="22" min="1" max="65535"></div>
+      <div class="form-row"><label>用户名</label><input id="rUser" type="text" placeholder="登录用户名"></div>
+      <div class="form-row"><label>密码</label><input id="rPass" type="password" placeholder="留空表示使用私钥或匿名登录"></div>
+      <div class="form-row" id="rKeyRow"><label>私钥文件</label><input id="rKey" type="text" placeholder="SFTP 可选，例如 C:\keys\id_rsa"></div>
+      <div class="form-row"><label>远程路径</label><input id="rPath" type="text" placeholder="/home/user/folder"></div>
+      <p class="hint">密码会以明文保存在本地 data/config.json 中，请妥善保管。SFTP 可改用私钥，密码框填私钥口令。</p>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" data-close="remoteModal">取消</button>
+      <button id="btnRemoteOk" class="btn primary">生成地址</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+<script src="/app.js"></script>
+</body>
+</html>

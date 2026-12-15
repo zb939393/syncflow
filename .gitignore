@@ -1,0 +1,16 @@
+# 运行时数据（含任务配置、远程密码、同步状态、日志）
+data/
+
+# Python 缓存
+__pycache__/
+*.py[cod]
+*.pyo
+
+# 编辑器与系统文件
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# 工作区内部记录
+.workbuddy/
