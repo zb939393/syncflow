@@ -267,6 +267,17 @@ function openDirPicker(inputId) {
   loadDirs($("dirPath").value);
 }
 
+// 服务端在根目录返回的是完整盘符路径（如 E:\），子目录里返回的是目录名。
+// 拼接前先判断条目本身是否已是绝对路径，避免把 E:\ 拼成 \E:\。
+function isAbsoluteDir(p) {
+  return /^[A-Za-z]:[\\/]/.test(p) || p.startsWith("\\\\") || p.startsWith("/");
+}
+
+function joinDirPath(base, name) {
+  if (isAbsoluteDir(name)) return name;
+  return (base || "").replace(/[\\/]+$/, "") + "\\" + name;
+}
+
 async function loadDirs(path) {
   try {
     const data = await api("/api/dirs?path=" + encodeURIComponent(path || ""));
@@ -276,7 +287,7 @@ async function loadDirs(path) {
       html += `<div class="dir-item" data-path="${esc(data.parent)}">↑ 上级目录</div>`;
     }
     for (const name of data.dirs || []) {
-      const full = (data.path || "").replace(/[\\/]+$/, "") + "\\" + name;
+      const full = joinDirPath(data.path, name);
       html += `<div class="dir-item" data-path="${esc(full)}">📁 ${esc(name)}</div>`;
     }
     if (!html) html = '<div class="dir-item muted">（无子目录）</div>';
