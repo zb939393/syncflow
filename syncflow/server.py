@@ -21,6 +21,7 @@ from typing import Any, Dict, List
 from urllib.parse import parse_qs, unquote, urlparse
 
 from . import __version__
+from .archive import ArchiveManager
 from .controller import AppController
 from .models import Job
 from .store import Store
@@ -66,6 +67,8 @@ class SyncServer:
         self.controller = AppController(store, lambda fn: fn())
         self.logs = LogBuffer(self.controller.log_queue)
         self.controller.on_sync_finished = lambda job_id, result: None
+        self.archives = ArchiveManager(store.data_dir,
+                                       lambda lv, msg: self.controller.log(lv, msg))
         self._httpd: ThreadingHTTPServer | None = None
 
     def reset_fp(self, job: Job) -> None:
@@ -151,6 +154,8 @@ class SyncServer:
                         self._json(server.logs.since(seq))
                     elif path == "/api/dirs":
                         self._dirs(q.get("path", [""])[0])
+                    elif path == "/api/archive/state":
+                        self._json(server.archives.state())
                     elif path == "/api/config":
                         server.store.save()
                         raw = server.store.config_path.read_bytes()
@@ -202,6 +207,30 @@ class SyncServer:
                         for j in jobs:
                             server.controller.sync_job(j, dry)
                         self._json({"ok": True, "count": len(jobs)})
+                    elif u.path == "/api/archive/pack":
+                        source = str(body.get("source", ""))
+                        dest = str(body.get("archive_dir", ""))
+                        if not source or not dest:
+                            self._error("请填写源目录和归档目录")
+                            return
+                        s = server.archives.start_pack(
+                            source, dest, str(body.get("name", "")),
+                            bool(body.get("check_meta", True)))
+                        self._json({"ok": True, "id": s.id})
+                    elif u.path == "/api/archive/restore":
+                        s = server.archives.start_restore(
+                            str(body.get("archive", "")),
+                            str(body.get("target", "")),
+                            bool(body.get("check_meta", True)))
+                        self._json({"ok": True, "id": s.id})
+                    elif u.path == "/api/archive/verify":
+                        s = server.archives.start_verify(str(body.get("archive", "")))
+                        self._json({"ok": True, "id": s.id})
+                    elif u.path == "/api/archive/cancel":
+                        self._json({"ok": server.archives.cancel(str(body.get("id", "")))})
+                    elif u.path == "/api/archive/rollback":
+                        s = server.archives.rollback(str(body.get("id", "")))
+                        self._json({"ok": True, "id": s.id})
                     elif u.path == "/api/settings":
                         server.store.settings.update(body)
                         server.store.save()

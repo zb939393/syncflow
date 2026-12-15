@@ -34,6 +34,7 @@
   <section class="panel content">
     <nav class="tabs">
       <button data-tab="detail" class="tab active">任务详情</button>
+      <button data-tab="archive" class="tab">安全归档</button>
       <button data-tab="logs" class="tab">运行日志</button>
       <button data-tab="settings" class="tab">全局设置</button>
       <button data-tab="help" class="tab">使用说明</button>
@@ -70,6 +71,43 @@
           <button id="btnOpenA" class="btn ghost">打开目录 A</button>
           <button id="btnOpenB" class="btn ghost">打开目录 B</button>
         </div>
+      </div>
+    </div>
+
+    <div id="tab-archive" class="tabpage">
+      <div class="archive-intro">
+        <h2>安全归档</h2>
+        <p class="muted">把目录打包成单个压缩包，通过逐文件哈希校验后才会投入使用。恢复时先备份旧目录再切换，随时可回滚。</p>
+      </div>
+
+      <div class="card">
+        <h3>新建归档</h3>
+        <div class="card-body">
+          <div class="form-row"><label>源目录</label><div class="input-group"><input id="arSource" type="text" placeholder="要打包的本地目录"><button class="btn small" data-pick="arSource">选择…</button></div></div>
+          <div class="form-row"><label>归档目录</label><div class="input-group"><input id="arDest" type="text" placeholder="压缩包存放位置（可以是 NAS 共享盘）"><button class="btn small" data-pick="arDest">选择…</button></div></div>
+          <div class="form-row"><label>包名称</label><input id="arName" type="text" placeholder="可留空，默认用源目录名"></div>
+          <label class="check-row"><input type="checkbox" id="arMeta" checked> <span>严格校验修改时间与权限</span></label>
+          <p class="hint">源目录在打包期间请停止写入；检测发生变化会直接失败，不会产出可疑的包。</p>
+          <button id="btnArchivePack" class="btn primary">开始打包</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>恢复 / 校验</h3>
+        <div class="card-body">
+          <div class="form-row"><label>压缩包</label><input id="arFile" type="text" placeholder="粘贴 .tar.gz 完整路径，或从下方记录点「填入路径」"></div>
+          <div class="form-row"><label>恢复到</label><div class="input-group"><input id="arTarget" type="text" placeholder="恢复到的目标目录"><button class="btn small" data-pick="arTarget">选择…</button></div></div>
+          <div class="row-buttons">
+            <button id="btnArchiveVerify" class="btn">仅校验包</button>
+            <button id="btnArchiveRestore" class="btn primary">校验并恢复</button>
+          </div>
+          <p class="hint">恢复会先把现有目标目录改名为 .bak 备份，再把校验通过的内容切换到位。</p>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>历史记录 <span id="arCount" class="muted"></span></h3>
+        <div class="card-body"><div id="archiveList" class="archive-list"></div></div>
       </div>
     </div>
 

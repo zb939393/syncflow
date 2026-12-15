@@ -471,10 +471,112 @@ async function openPath(p) {
   catch (e) { toast(e.message, true); }
 }
 
+/* ------------------------------------------------------------ 安全归档 */
+
+const ARCHIVE_LABEL = { pack: "打包", restore: "恢复", verify: "校验" };
+const ARCHIVE_STATUS = {
+  pending: "等待中", running: "进行中", ok: "成功",
+  fail: "失败", cancelled: "已取消",
+};
+
+async function loadArchives() {
+  try {
+    const data = await api("/api/archive/state");
+    const list = data.sessions || [];
+    $("arCount").textContent = `共 ${list.length} 条`;
+    if (!list.length) {
+      $("archiveList").innerHTML = '<div class="empty small">暂无归档记录</div>';
+      return;
+    }
+    $("archiveList").innerHTML = list.map((s) => {
+      const cls = s.status === "ok" ? "ok" : (s.status === "fail" ? "fail" : "run");
+      const detail = s.archive ? esc(s.archive.split(/[\\/]/).pop()) : (s.source || s.target || "");
+      const steps = (s.steps || []).map((x) =>
+        `<li class="${x.status === "fail" ? "fail" : ""}"><span>${esc(x.at)}</span> ${esc(x.name)}${x.detail ? " — " + esc(x.detail) : ""}</li>`).join("");
+      const canRollback = s.kind === "restore" && s.backup && s.status === "ok";
+      return `<div class="archive-item">
+        <div class="archive-head">
+          <span class="pill ${cls}">${ARCHIVE_STATUS[s.status] || s.status}</span>
+          <b>${ARCHIVE_LABEL[s.kind] || s.kind}</b>
+          <span class="muted">${esc(s.created_str || "")}</span>
+          <span class="grow"></span>
+          ${["pending", "running"].includes(s.status) ? `<button class="btn tiny" data-arc-cancel="${s.id}">取消</button>` : ""}
+          ${canRollback ? `<button class="btn tiny" data-arc-rollback="${s.id}">回滚</button>` : ""}
+          ${s.archive ? `<button class="btn tiny" data-arc-fill="${esc(s.archive)}">填入路径</button>` : ""}
+        </div>
+        <div class="archive-detail">${detail}${s.error ? `<span class="fail-text">${esc(s.error)}</span>` : ""}</div>
+        ${steps ? `<ul class="archive-steps">${steps}</ul>` : ""}
+      </div>`;
+    }).join("");
+    $("archiveList").querySelectorAll("[data-arc-cancel]").forEach((b) =>
+      b.addEventListener("click", () => api("/api/archive/cancel", {
+        method: "POST", body: JSON.stringify({ id: b.dataset.arcCancel }),
+      }).then(loadArchives).catch((e) => toast(e.message, true))));
+    $("archiveList").querySelectorAll("[data-arc-rollback]").forEach((b) =>
+      b.addEventListener("click", async () => {
+        if (!confirm("确定回滚？当前目标目录会被换出，恢复为备份状态。")) return;
+        try {
+          await api("/api/archive/rollback", {
+            method: "POST", body: JSON.stringify({ id: b.dataset.arcRollback }),
+          });
+          toast("已开始回滚");
+          loadArchives();
+        } catch (e) { toast(e.message, true); }
+      }));
+    $("archiveList").querySelectorAll("[data-arc-fill]").forEach((b) =>
+      b.addEventListener("click", () => { $("arFile").value = b.dataset.arcFill; switchTab("archive"); }));
+  } catch (e) {
+    console.error(e);
+  }
+}
+
+function bindArchive() {
+  $("btnArchivePack").addEventListener("click", async () => {
+    const source = $("arSource").value.trim();
+    const archive_dir = $("arDest").value.trim();
+    if (!source || !archive_dir) return toast("请填写源目录和归档目录", true);
+    try {
+      await api("/api/archive/pack", {
+        method: "POST",
+        body: JSON.stringify({ source, archive_dir, name: $("arName").value.trim(),
+                               check_meta: $("arMeta").checked }),
+      });
+      toast("已开始打包，可在历史记录查看进度");
+      loadArchives();
+    } catch (e) { toast(e.message, true); }
+  });
+  $("btnArchiveVerify").addEventListener("click", async () => {
+    const archive = $("arFile").value.trim();
+    if (!archive) return toast("请选择压缩包", true);
+    try {
+      await api("/api/archive/verify", {
+        method: "POST", body: JSON.stringify({ archive }),
+      });
+      toast("已开始校验"); loadArchives();
+    } catch (e) { toast(e.message, true); }
+  });
+  $("btnArchiveRestore").addEventListener("click", async () => {
+    const archive = $("arFile").value.trim();
+    const target = $("arTarget").value.trim();
+    if (!archive || !target) return toast("请选择压缩包并填写恢复目标", true);
+    if (!confirm("恢复会先备份现有目标目录，确认继续？")) return;
+    try {
+      await api("/api/archive/restore", {
+        method: "POST", body: JSON.stringify({ archive, target,
+                                               check_meta: $("arMeta").checked }),
+      });
+      toast("已开始恢复"); loadArchives();
+    } catch (e) { toast(e.message, true); }
+  });
+}
+
 /* ------------------------------------------------------------ 启动 */
 
 bind();
+bindArchive();
 loadState().then(fillSettings);
 loadLogs();
+loadArchives();
 setInterval(loadState, 1800);
 setInterval(loadLogs, 700);
+setInterval(loadArchives, 1200);
