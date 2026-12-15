@@ -23,6 +23,14 @@
 2. 双击 `启动.bat`，或执行 `python main.py`，浏览器会打开 `http://127.0.0.1:8899/`。
 3. 新建任务，填写两侧目录路径或远程 URL，选择同步模式后即可预览或同步。
 
+### macOS / Linux
+
+- 需要 **Python 3.10+**。macOS 自带 Python 通常版本偏低，建议从 [python.org](https://www.python.org/downloads/macos/) 安装新版。
+- 安装依赖：`python3 -m pip install -r requirements.txt`
+- 启动：终端执行 `./启动.command`（首次需先 `chmod +x 启动.command`），或直接 `python3 main.py`，然后浏览器打开 `http://127.0.0.1:8899/`。
+- 核心同步、过滤、定时、实时、FTP/SFTP 直连在所有平台行为一致；`启动.bat` 是 Windows 专用脚本。
+- Mac 上目录选择器从文件系统根目录 `/` 开始浏览，「打开目录」调用系统 `open` 命令。
+
 命令行模式：
 
 ```bash
@@ -54,7 +62,7 @@ SFTP 私钥支持 RSA / Ed25519 / ECDSA，私钥有口令时在密码框填写�
 | `web/` | 浏览器界面（原生 HTML/CSS/JS，无前端依赖） |
 | `tests/` | 本地回归测试 + FTP/SFTP 真实协议集成测试 |
 | `data/` | 运行时配置、状态、日志（不纳入版本控制） |
-| `启动.bat` | Windows 日常启动脚本 |
+| `启动.bat` / `启动.command` | Windows / macOS·Linux 启动脚本 |
 
 ## 测试
 

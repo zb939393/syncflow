@@ -10,6 +10,8 @@ import mimetypes
 import os
 import queue
 import string
+import subprocess
+import sys
 import threading
 import time
 import webbrowser
@@ -159,7 +161,15 @@ class SyncServer:
                         if p and not os.path.isabs(p):
                             p = str(BASE_DIR / p)
                         if p and os.path.isdir(p):
-                            os.startfile(p) if os.name == "nt" else None
+                            try:
+                                if os.name == "nt":
+                                    os.startfile(p)
+                                elif sys.platform == "darwin":
+                                    subprocess.run(["open", p], check=False)
+                                else:
+                                    subprocess.run(["xdg-open", p], check=False)
+                            except OSError:
+                                pass  # 无桌面环境时静默忽略，不影响同步功能
                             self._json({"ok": True})
                         else:
                             self._error("目录不存在")
@@ -254,13 +264,16 @@ class SyncServer:
 
             def _dirs(self, path: str) -> None:
                 path = (path or "").strip()
-                if not path and os.name == "nt":
-                    drives = [
-                        f"{c}:\\" for c in string.ascii_uppercase
-                        if os.path.isdir(f"{c}:\\")
-                    ]
-                    self._json({"path": "", "parent": None, "dirs": drives})
-                    return
+                if not path:
+                    if os.name == "nt":
+                        drives = [
+                            f"{c}:\\" for c in string.ascii_uppercase
+                            if os.path.isdir(f"{c}:\\")
+                        ]
+                        self._json({"path": "", "parent": None, "dirs": drives})
+                    else:
+                        # macOS / Linux：从文件系统根目录开始浏览
+                        path = os.sep
                 path = os.path.normpath(path)
                 if not os.path.isdir(path):
                     self._json({"path": path, "parent": "", "dirs": [], "error": "目录不存在"})

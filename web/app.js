@@ -275,7 +275,10 @@ function isAbsoluteDir(p) {
 
 function joinDirPath(base, name) {
   if (isAbsoluteDir(name)) return name;
-  return (base || "").replace(/[\\/]+$/, "") + "\\" + name;
+  const b = (base || "").replace(/[\\/]+$/, "");
+  // Windows 盘符/UNC 用反斜杠，macOS/Linux 用正斜杠
+  const sep = /^[A-Za-z]:/.test(base || "") || (base || "").startsWith("\\\\") ? "\\" : "/";
+  return b + sep + name;
 }
 
 async function loadDirs(path) {
