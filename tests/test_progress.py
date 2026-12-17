@@ -50,7 +50,7 @@ class ProgressTests(unittest.TestCase):
         # 每执行一次动作都上报 current / done / total
         self.assertTrue(all("current" in e and "done" in e for e in exec_events))
         self.assertEqual(exec_events[-1]["total"], 30)
-        self.assertEqual(exec_events[-1]["done"], 29)  # 第 30 个开始时的完成数
+        self.assertEqual(exec_events[-1]["done"], 30)  # done 为已完成计数
         self.assertTrue(any(e["phase"] == "done" and "完成" in e["detail"]
                             for e in self.events))
 

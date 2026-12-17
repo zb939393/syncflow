@@ -14,6 +14,7 @@ import os
 import posixpath
 import shutil
 import stat
+import threading
 from dataclasses import dataclass
 from typing import Any, BinaryIO, Dict, Iterator, List, Optional, Tuple
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -569,11 +570,35 @@ class FSRegistry:
         self._items.clear()
 
 
+# 本地目录已创建的缓存：makedirs 即使目录存在也要一次系统调用，
+# 批量同步时逐文件调用会成为瓶颈。用集合记住已确认存在的父目录。
+_local_dirs_cache: set = set()
+_local_dirs_lock = threading.Lock()
+
+
+def _ensure_local_dir(path: str) -> None:
+    if path in _local_dirs_cache:
+        return
+    with _local_dirs_lock:
+        if path not in _local_dirs_cache:
+            os.makedirs(path, exist_ok=True)
+            # 缓存过大时清空重建，避免长期运行内存无限增长
+            if len(_local_dirs_cache) > 8000:
+                _local_dirs_cache.clear()
+            _local_dirs_cache.add(path)
+
+
+def invalidate_dir_cache() -> None:
+    """目录被删除后调用，避免缓存指向不存在的目录。"""
+    with _local_dirs_lock:
+        _local_dirs_cache.clear()
+
+
 def copy_file(src_fs: BaseFS, src_path: str, dst_fs: BaseFS, dst_path: str,
               mtime: Optional[float] = None) -> None:
     """跨本地/远程复制文件，并尽量保留修改时间。"""
     if isinstance(src_fs, LocalFS) and isinstance(dst_fs, LocalFS):
-        os.makedirs(os.path.dirname(dst_path), exist_ok=True)
+        _ensure_local_dir(os.path.dirname(dst_path))
         shutil.copy2(src_path, dst_path)
         return
     dst_fs.makedirs(dst_fs.dirname(dst_path))

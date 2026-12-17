@@ -436,6 +436,7 @@ function fillSettings() {
   $("setBg").checked = !!state.settings.background_enabled;
   $("setConfirm").checked = !!state.settings.confirm_on_delete;
   $("setInterval").value = state.settings.check_interval || 3;
+  $("setWorkers").value = state.settings.copy_workers || 4;
 }
 
 async function saveSettings() {
@@ -446,6 +447,7 @@ async function saveSettings() {
         background_enabled: $("setBg").checked,
         confirm_on_delete: $("setConfirm").checked,
         check_interval: Number($("setInterval").value) || 3,
+        copy_workers: Math.max(1, Math.min(16, Number($("setWorkers").value) || 4)),
       }),
     });
     toast("设置已保存");

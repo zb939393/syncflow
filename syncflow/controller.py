@@ -34,6 +34,8 @@ class AppController:
         self.on_state_changed: Optional[Callable[[], None]] = None
         self._progress: Dict[str, Dict] = {}
         self._progress_lock = threading.Lock()
+        self._log_file = None               # 保持打开的日志文件句柄，避免逐条开关
+        self._log_file_day = ""
 
     # ------------------------------------------------------------------ 进度
 
@@ -62,12 +64,19 @@ class AppController:
     def log(self, level: str, message: str) -> None:
         stamp = time.strftime("%H:%M:%S")
         self.log_queue.put((stamp, level, message))
+        line = f"[{stamp}] [{level}] {message}\n"
         try:
             day = time.strftime("%Y-%m-%d")
-            path = self.store.logs_dir / f"{day}.log"
             with self._log_lock:
-                with path.open("a", encoding="utf-8") as f:
-                    f.write(f"[{stamp}] [{level}] {message}\n")
+                if day != self._log_file_day:
+                    if self._log_file is not None:
+                        self._log_file.close()
+                    self.store.logs_dir.mkdir(parents=True, exist_ok=True)
+                    self._log_file = (self.store.logs_dir / f"{day}.log").open(
+                        "a", encoding="utf-8")
+                    self._log_file_day = day
+                self._log_file.write(line)
+                self._log_file.flush()
         except OSError:
             pass
 
@@ -113,7 +122,9 @@ class AppController:
             self._set_progress(job.id, job.name, phase="done",
                                detail=result.summary(),
                                done=done_total, total=done_total)
-            if not dry_run:
+            # 只有开启实时检测的任务才需要更新指纹（作为下次变化检测的基准）；
+            # 非实时任务重扫两侧目录纯属浪费。
+            if not dry_run and job.realtime:
                 self._fingerprints[job.id] = self._fingerprint_pair(job)
         except Exception as exc:
             result = SyncResult(job_name=job.name, failed=1)

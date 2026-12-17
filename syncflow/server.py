@@ -235,6 +235,11 @@ class SyncServer:
                     elif u.path == "/api/settings":
                         server.store.settings.update(body)
                         server.store.save()
+                        try:
+                            server.controller.engine.copy_workers = max(
+                                1, min(16, int(server.store.settings.get("copy_workers", 4))))
+                        except (ValueError, TypeError):
+                            pass
                         current = bool(server.controller._bg_thread and server.controller._bg_thread.is_alive())
                         want = bool(body.get("background_enabled", current))
                         if want != current:

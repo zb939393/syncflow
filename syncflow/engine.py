@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import concurrent.futures
 import hashlib
 import os
 import re
@@ -13,7 +14,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from .filters import FilterSet, norm_rel
-from .fs import BaseFS, FSRegistry, LocalFS, copy_file, create_fs
+from .fs import BaseFS, FSRegistry, LocalFS, copy_file, create_fs, invalidate_dir_cache
 from .models import ConflictPolicy, DeletePolicy, Job, SyncMode
 
 LogFn = Callable[[str, str], None]
@@ -104,6 +105,11 @@ class SyncEngine:
         self.store = store
         self.log: LogFn = log or (lambda level, msg: None)
         self._registry = FSRegistry()
+        try:
+            self.copy_workers = int(
+                (getattr(store, "settings", {}) or {}).get("copy_workers", 4))
+        except (ValueError, TypeError):
+            self.copy_workers = 4
 
     def _fs(self, spec: str) -> BaseFS:
         return self._registry.get(spec)
@@ -362,10 +368,75 @@ class SyncEngine:
                     info = src_fs.info(s)
                     copy_file(src_fs, s, local, d, info.mtime)
             src_fs.remove_dir(action.src)
+            if isinstance(src_fs, LocalFS):
+                invalidate_dir_cache()
         else:
             info = src_fs.info(action.src)
             copy_file(src_fs, action.src, local, dest, info.mtime)
             src_fs.remove_file(action.src)
+
+    def _do_action(self, job: Job, act: Action) -> Tuple[int, bool]:
+        """执行一个动作，返回 (复制字节数, 是否跳过)。异常代表失败。
+
+        抽成独立方法供串行与并行执行共用；不触碰 result，线程安全由调用方汇总。
+        """
+        if act.kind == "mkdir":
+            dst_fs = act.dst_fs or self._fs(job.path_b)
+            if not dst_fs.within(act.dst, act.dst_root):
+                raise ValueError(f"目标路径不在任务目录内：{act.dst}")
+            dst_fs.makedirs(act.dst)
+            self.log("信息", f"[{job.name}] 建立目录 {act.rel}")
+            return (0, False)
+
+        if act.kind == "copy":
+            dst_fs = act.dst_fs or self._fs(job.path_b)
+            if not dst_fs.within(act.dst, act.dst_root):
+                raise ValueError(f"目标路径不在任务目录内：{act.dst}")
+            if job.archive_enabled and job.archive_dir and dst_fs.exists(act.dst):
+                self._archive(
+                    Action("archive", act.rel, "覆盖前归档", src=act.dst,
+                           is_dir=False, src_fs=dst_fs, src_root=act.dst_root),
+                    job,
+                )
+            src_fs = act.src_fs or self._fs(job.path_a)
+            try:
+                src_info = src_fs.info(act.src)
+                size, mtime = src_info.size, src_info.mtime
+            except Exception:
+                size, mtime = 0, 0.0
+            copy_file(src_fs, act.src, dst_fs, act.dst, mtime)
+            self.log("信息", f"[{job.name}] 复制 {act.rel}（{act.reason}）")
+            return (size, False)
+
+        if act.kind == "archive":
+            self._archive(act, job)
+            self.log("信息", f"[{job.name}] 归档 {act.rel}")
+            return (0, False)
+
+        if act.kind == "delete":
+            fs = act.dst_fs or self._fs(job.path_a if act.side == "a" else job.path_b)
+            if not fs.within(act.dst, act.dst_root):
+                raise ValueError(f"删除路径不在任务目录内：{act.dst}")
+            if not fs.exists(act.dst):
+                return (0, True)
+            if act.is_dir:
+                fs.remove_dir(act.dst)
+                if isinstance(fs, LocalFS):
+                    invalidate_dir_cache()
+            else:
+                fs.remove_file(act.dst)
+            self.log("信息", f"[{job.name}] 删除 {act.rel}（{act.reason}）")
+            return (0, False)
+
+        return (0, False)
+
+    def _can_parallel_copy(self, job: Job, act: Action) -> bool:
+        """仅本地↔本地的普通文件复制可并行；远程共用连接必须串行。"""
+        if act.kind != "copy" or (job.archive_enabled and job.archive_dir):
+            return False
+        src_fs = act.src_fs or self._fs(job.path_a)
+        dst_fs = act.dst_fs or self._fs(job.path_b)
+        return isinstance(src_fs, LocalFS) and isinstance(dst_fs, LocalFS)
 
     def execute(self, job: Job, actions: List[Action], dry_run: bool = False,
                 on_progress: Optional[ProgressFn] = None) -> SyncResult:
@@ -373,19 +444,30 @@ class SyncEngine:
         result = SyncResult(job_name=job.name, dry_run=dry_run, actions=actions)
         emit = on_progress or (lambda e: None)
         total = len(actions)
+        done = 0
 
-        for index, act in enumerate(actions, 1):
-            emit({"phase": "execute", "current": act.rel, "done": index - 1,
+        def bump(act: Action) -> None:
+            nonlocal done
+            done += 1
+            emit({"phase": "execute", "current": act.rel, "done": done,
                   "total": total, "kind": act.kind,
-                  "detail": f"[{index}/{total}] {act.kind.upper()} {act.rel}"})
+                  "detail": f"[{done}/{total}] {act.kind.upper()} {act.rel}"})
+
+        def count_copied(act: Action, size: int) -> None:
+            result.copied += 1
+            result.bytes += size
+            self.log("信息", f"[{job.name}] 复制 {act.rel}（{act.reason}）")
+
+        def run_serial(act: Action) -> None:
+            """串行执行非并行动作，直接汇总到 result。"""
             if act.kind == "conflict":
                 result.conflicts += 1
                 self.log("冲突", f"[{job.name}] {act.rel}: {act.reason}")
-                continue
+                return
             if act.kind == "skip":
                 result.skipped += 1
                 self.log("调试", f"[{job.name}] 跳过 {act.rel}: {act.reason}")
-                continue
+                return
             if dry_run:
                 self.log("预览", f"[{job.name}] 将要 {act.kind.upper()} {act.rel}（{act.reason}）")
                 if act.kind == "copy":
@@ -396,57 +478,50 @@ class SyncEngine:
                     result.deleted += 1
                 elif act.kind == "archive":
                     result.archived += 1
-                continue
-
+                return
             try:
-                if act.kind in ("copy", "mkdir"):
-                    dst_fs = act.dst_fs or self._fs(job.path_b)
-                    if not dst_fs.within(act.dst, act.dst_root):
-                        raise ValueError(f"目标路径不在任务目录内：{act.dst}")
-                    if act.kind == "mkdir":
-                        dst_fs.makedirs(act.dst)
-                        result.created_dirs += 1
-                        self.log("信息", f"[{job.name}] 建立目录 {act.rel}")
-                    else:
-                        if job.archive_enabled and job.archive_dir and dst_fs.exists(act.dst):
-                            self._archive(
-                                Action("archive", act.rel, "覆盖前归档", src=act.dst,
-                                       is_dir=False, src_fs=dst_fs, src_root=act.dst_root),
-                                job,
-                            )
-                            result.archived += 1
-                        src_fs = act.src_fs or self._fs(job.path_a)
-                        try:
-                            src_info = src_fs.info(act.src)
-                            size, mtime = src_info.size, src_info.mtime
-                        except Exception:
-                            size, mtime = 0, 0.0
-                        copy_file(src_fs, act.src, dst_fs, act.dst, mtime)
-                        result.copied += 1
-                        result.bytes += size
-                        self.log("信息", f"[{job.name}] 复制 {act.rel}（{act.reason}）")
-
+                size, skipped = self._do_action(job, act)
+                if skipped:
+                    result.skipped += 1
+                elif act.kind == "copy":
+                    count_copied(act, size)
+                elif act.kind == "mkdir":
+                    result.created_dirs += 1
                 elif act.kind == "archive":
-                    self._archive(act, job)
                     result.archived += 1
-                    self.log("信息", f"[{job.name}] 归档 {act.rel}")
-
                 elif act.kind == "delete":
-                    fs = act.dst_fs or self._fs(job.path_a if act.side == "a" else job.path_b)
-                    if not fs.within(act.dst, act.dst_root):
-                        raise ValueError(f"删除路径不在任务目录内：{act.dst}")
-                    if not fs.exists(act.dst):
-                        result.skipped += 1
-                        continue
-                    if act.is_dir:
-                        fs.remove_dir(act.dst)
-                    else:
-                        fs.remove_file(act.dst)
                     result.deleted += 1
-                    self.log("信息", f"[{job.name}] 删除 {act.rel}（{act.reason}）")
             except Exception as exc:
                 result.failed += 1
                 self.log("错误", f"[{job.name}] 处理 {act.rel} 失败：{exc}")
+
+        workers = max(1, min(16, int(getattr(self, "copy_workers", 1))))
+        i = 0
+        n = len(actions)
+        while i < n:
+            act = actions[i]
+            # 连续的可并行本地复制 -> 攒一批交给线程池
+            if not dry_run and workers > 1 and self._can_parallel_copy(job, act):
+                batch = []
+                while (i < n and len(batch) < workers * 2
+                       and self._can_parallel_copy(job, actions[i])):
+                    batch.append(actions[i])
+                    i += 1
+                with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+                    futures = [(a, pool.submit(self._do_action, job, a)) for a in batch]
+                    for a, fut in futures:
+                        try:
+                            size, _ = fut.result()
+                            count_copied(a, size)
+                        except Exception as exc:
+                            result.failed += 1
+                            self.log("错误", f"[{job.name}] 处理 {a.rel} 失败：{exc}")
+                        bump(a)
+                continue
+
+            run_serial(act)
+            bump(act)
+            i += 1
 
         result.seconds = time.time() - started
         return result

@@ -17,6 +17,7 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "confirm_on_delete": False,
     "background_enabled": True,
     "check_interval": 3,
+    "copy_workers": 4,          # 本地批量复制的并发线程数，1 为串行
 }
 
 
