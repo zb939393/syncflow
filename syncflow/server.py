@@ -80,6 +80,7 @@ class SyncServer:
         for j in self.store.jobs:
             d = j.to_dict()
             d["running"] = self.controller.is_running(j.id)
+            d["progress"] = self.controller.progress_of(j.id)
             jobs.append(d)
         return {
             "version": __version__,

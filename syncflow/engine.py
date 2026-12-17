@@ -17,6 +17,7 @@ from .fs import BaseFS, FSRegistry, LocalFS, copy_file, create_fs
 from .models import ConflictPolicy, DeletePolicy, Job, SyncMode
 
 LogFn = Callable[[str, str], None]
+ProgressFn = Callable[[Dict[str, Any]], None]
 
 _MTIME_EPS = 1e-6
 
@@ -112,8 +113,12 @@ class SyncEngine:
 
     # ------------------------------------------------------------------ 扫描
 
-    def scan(self, root: str, job: Job) -> Dict[str, FileInfo]:
+    def scan(self, root: str, job: Job, on_progress: Optional[ProgressFn] = None,
+             side: str = "") -> Dict[str, FileInfo]:
         result: Dict[str, FileInfo] = {}
+        if on_progress:
+            on_progress({"phase": "scan", "side": side, "current": "",
+                         "done": 0, "total": 0, "detail": "扫描目录中"})
         if not root:
             return result
         try:
@@ -164,8 +169,17 @@ class SyncEngine:
                             or not filters.size_ok(info.size):
                         continue
                     result[rel] = FileInfo(rel, full, info.size, info.mtime, False, fs)
+
+                if on_progress and len(result) % 25 == 0:
+                    on_progress({"phase": "scan", "side": side, "current": rel,
+                                 "done": len(result), "total": 0,
+                                 "detail": f"已扫描 {len(result)} 项"})
         except Exception as exc:
             self.log("错误", f"扫描目录失败 {root}: {exc}")
+        if on_progress:
+            on_progress({"phase": "scan", "side": side, "current": "",
+                         "done": len(result), "total": len(result),
+                         "detail": f"扫描完成，共 {len(result)} 项"})
         return result
 
     # ------------------------------------------------------------------ 比较
@@ -197,15 +211,22 @@ class SyncEngine:
 
     # ------------------------------------------------------------------ 决策
 
-    def plan(self, job: Job) -> Tuple[List[Action], Dict[str, FileInfo], Dict[str, FileInfo]]:
-        scan_a = self.scan(job.path_a, job)
-        scan_b = self.scan(job.path_b, job)
+    def plan(self, job: Job, on_progress: Optional[ProgressFn] = None) -> Tuple[List[Action], Dict[str, FileInfo], Dict[str, FileInfo]]:
+        emit = on_progress or (lambda e: None)
+        emit({"phase": "scan", "side": "a", "current": "", "done": 0, "total": 0,
+              "detail": "扫描目录 A"})
+        scan_a = self.scan(job.path_a, job, on_progress, side="a")
+        emit({"phase": "scan", "side": "b", "current": "", "done": 0, "total": 0,
+              "detail": "扫描目录 B"})
+        scan_b = self.scan(job.path_b, job, on_progress, side="b")
         state = self.store.load_state(job.id)
         pa, pb = state["sides"].get("a", {}), state["sides"].get("b", {})
         if job.mode == SyncMode.TWO_WAY:
             actions = self._plan_two_way(job, scan_a, scan_b, pa, pb)
         else:
             actions = self._plan_one_way(job, scan_a, scan_b, pa, pb)
+        emit({"phase": "plan", "current": "", "done": len(actions), "total": len(actions),
+              "detail": f"分析完成，计划 {len(actions)} 项操作"})
         return actions, scan_a, scan_b
 
     def _copy_action(self, f: FileInfo, src_root: str, dst_root: str, reason: str) -> Action:
@@ -346,11 +367,17 @@ class SyncEngine:
             copy_file(src_fs, action.src, local, dest, info.mtime)
             src_fs.remove_file(action.src)
 
-    def execute(self, job: Job, actions: List[Action], dry_run: bool = False) -> SyncResult:
+    def execute(self, job: Job, actions: List[Action], dry_run: bool = False,
+                on_progress: Optional[ProgressFn] = None) -> SyncResult:
         started = time.time()
         result = SyncResult(job_name=job.name, dry_run=dry_run, actions=actions)
+        emit = on_progress or (lambda e: None)
+        total = len(actions)
 
-        for act in actions:
+        for index, act in enumerate(actions, 1):
+            emit({"phase": "execute", "current": act.rel, "done": index - 1,
+                  "total": total, "kind": act.kind,
+                  "detail": f"[{index}/{total}] {act.kind.upper()} {act.rel}"})
             if act.kind == "conflict":
                 result.conflicts += 1
                 self.log("冲突", f"[{job.name}] {act.rel}: {act.reason}")
@@ -426,19 +453,27 @@ class SyncEngine:
 
     # ------------------------------------------------------------------ 主流程
 
-    def run(self, job: Job, dry_run: bool = False) -> SyncResult:
+    def run(self, job: Job, dry_run: bool = False,
+            on_progress: Optional[ProgressFn] = None) -> SyncResult:
+        emit = on_progress or (lambda e: None)
         if not job.path_a or not job.path_b:
+            emit({"phase": "error", "current": "", "done": 0, "total": 0,
+                  "detail": "未设置同步目录"})
             return SyncResult(job_name=job.name, failed=1, seconds=0,
                               actions=[Action("conflict", "", "未设置同步目录")])
         if job.path_a.rstrip("/\\").lower() == job.path_b.rstrip("/\\").lower():
             self.log("错误", f"[{job.name}] 两个目录相同，已跳过")
+            emit({"phase": "error", "current": "", "done": 0, "total": 0,
+                  "detail": "两个目录不能相同"})
             return SyncResult(job_name=job.name, failed=1, seconds=0,
                               actions=[Action("conflict", "", "两个目录不能相同")])
 
-        actions, _, _ = self.plan(job)
-        result = self.execute(job, actions, dry_run=dry_run)
+        actions, _, _ = self.plan(job, on_progress)
+        result = self.execute(job, actions, dry_run=dry_run, on_progress=on_progress)
 
         if not dry_run and result.failed == 0:
+            emit({"phase": "save", "current": "", "done": len(actions), "total": len(actions),
+                  "detail": "记录同步状态"})
             state = {
                 "version": 1,
                 "last_sync": time.time(),
@@ -451,4 +486,6 @@ class SyncEngine:
             job.last_sync = time.time()
             job.last_result = result.summary()
             self.store.update_job(job)
+        emit({"phase": "done", "current": "", "done": len(actions), "total": len(actions),
+              "detail": result.summary()})
         return result

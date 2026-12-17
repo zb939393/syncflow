@@ -59,6 +59,15 @@
             <button id="btnDel" class="btn danger-ghost">删除</button>
           </div>
         </div>
+        <div id="liveProgress" class="live-progress hidden">
+          <div class="lp-head">
+            <span class="lp-phase" id="lpPhase">准备中</span>
+            <span class="lp-count" id="lpCount"></span>
+          </div>
+          <div class="lp-bar"><div class="lp-fill" id="lpFill"></div></div>
+          <div class="lp-current" id="lpCurrent"></div>
+          <div class="lp-detail" id="lpDetail"></div>
+        </div>
         <div class="grid">
           <div class="card"><h3>同步目录</h3><div id="dPaths" class="card-body"></div></div>
           <div class="card"><h3>文件过滤</h3><div id="dFilters" class="card-body"></div></div>
@@ -114,6 +123,7 @@
     <div id="tab-logs" class="tabpage">
       <div class="log-tools">
         <span class="muted">日志同时保存在 data/logs 目录</span>
+        <select id="logFilter" class="log-filter"><option value="">全部任务</option></select>
         <button id="btnClearLog" class="btn small">清空显示</button>
       </div>
       <div id="logBox" class="logbox"></div>

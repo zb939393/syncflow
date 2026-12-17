@@ -32,6 +32,30 @@ class AppController:
         self._bg_thread: Optional[threading.Thread] = None
         self.on_sync_finished: Optional[Callable[[str, SyncResult], None]] = None
         self.on_state_changed: Optional[Callable[[], None]] = None
+        self._progress: Dict[str, Dict] = {}
+        self._progress_lock = threading.Lock()
+
+    # ------------------------------------------------------------------ 进度
+
+    def progress_of(self, job_id: str) -> Dict:
+        with self._progress_lock:
+            p = self._progress.get(job_id)
+            if not p:
+                return {"phase": "idle", "detail": "", "current": "",
+                        "done": 0, "total": 0, "elapsed": 0}
+            out = dict(p)
+            out["elapsed"] = round(time.time() - float(p.get("started", time.time())), 1)
+            return out
+
+    def _set_progress(self, job_id: str, name: str, **fields) -> None:
+        with self._progress_lock:
+            p = self._progress.setdefault(job_id, {
+                "phase": "init", "detail": "", "current": "", "side": "",
+                "kind": "", "done": 0, "total": 0,
+                "started": time.time(), "name": name,
+            })
+            p.update(fields)
+            p["name"] = name
 
     # ------------------------------------------------------------------ 日志
 
@@ -66,15 +90,35 @@ class AppController:
                 return
             self._running.add(job.id)
         self.log("信息", f"[{job.name}] 开始{'预览' if dry_run else '同步'}")
+        self._set_progress(job.id, job.name, phase="init", done=0, total=0,
+                           current="", side="", kind="", started=time.time(),
+                           detail="准备中")
+
+        def on_progress(event: Dict) -> None:
+            self._set_progress(job.id, job.name,
+                               phase=event.get("phase", ""),
+                               detail=event.get("detail", ""),
+                               current=event.get("current", ""),
+                               side=event.get("side", ""),
+                               kind=event.get("kind", ""),
+                               done=int(event.get("done", 0) or 0),
+                               total=int(event.get("total", 0) or 0))
+
         try:
-            result = self.engine.run(job, dry_run=dry_run)
+            result = self.engine.run(job, dry_run=dry_run, on_progress=on_progress)
             self.log("完成" if result.failed == 0 else "错误",
                      f"[{job.name}] {result.summary()}")
+            with self._progress_lock:
+                done_total = int(self._progress.get(job.id, {}).get("total", 0))
+            self._set_progress(job.id, job.name, phase="done",
+                               detail=result.summary(),
+                               done=done_total, total=done_total)
             if not dry_run:
                 self._fingerprints[job.id] = self._fingerprint_pair(job)
         except Exception as exc:
             result = SyncResult(job_name=job.name, failed=1)
             self.log("错误", f"[{job.name}] 同步异常：{exc}")
+            self._set_progress(job.id, job.name, phase="error", detail=str(exc))
         finally:
             with self._lock:
                 self._running.discard(job.id)

@@ -42,6 +42,14 @@ const DELETE_LABEL = { propagate: "同步删除", keep: "保留孤立文件", ar
 const CONFLICT_LABEL = { newest: "较新优先", a_wins: "以 A 为准", b_wins: "以 B 为准", skip: "跳过并记录" };
 const SCHEDULE_LABEL = { disabled: "不定时", interval: "按间隔", daily: "每天", weekly: "每周" };
 const WEEK = ["一", "二", "三", "四", "五", "六", "日"];
+const PHASE_LABEL = {
+  init: "准备中", scan: "扫描目录", plan: "分析差异", execute: "同步文件",
+  save: "记录状态", done: "已完成", error: "出错", idle: "空闲",
+};
+const KIND_LABEL = {
+  copy: "复制", mkdir: "建目录", delete: "删除", archive: "归档",
+  conflict: "冲突", skip: "跳过",
+};
 
 /* ------------------------------------------------------------ 状态渲染 */
 
@@ -50,6 +58,8 @@ async function loadState() {
     state = await api("/api/state");
     renderTasks();
     renderDetail();
+    renderProgress();
+    syncLogFilter();
     const badge = $("bgBadge");
     badge.textContent = state.bg ? "后台监控中" : "后台已暂停";
     badge.className = "badge" + (state.bg ? "" : " off");
@@ -74,6 +84,15 @@ function renderTasks() {
     if (j.running) { status = "同步中 ↻"; cls = "orange"; }
     else if (!j.enabled) { status = "已停用"; cls = ""; }
     else if (j.realtime || j.schedule_type !== "disabled") { status = "自动"; cls = "green"; }
+    const p = j.progress || {};
+    let bar = "";
+    if (j.running && p.total > 0) {
+      const pct = Math.min(100, Math.round((p.done || 0) / p.total * 100));
+      bar = `<div class="task-progress"><div class="task-progress-fill" style="width:${pct}%"></div></div>
+             <div class="task-progress-text">${esc(PHASE_LABEL[p.phase] || p.detail || "处理中")} · ${p.done || 0}/${p.total}</div>`;
+    } else if (j.running) {
+      bar = `<div class="task-progress-text">${esc(p.detail || "准备中…")}</div>`;
+    }
     return `<div class="task-item ${j.id === selectedId ? "active" : ""} ${j.enabled ? "" : "disabled"}" data-id="${esc(j.id)}">
       <div class="task-top">
         <span class="task-name" title="${esc(j.name)}">${esc(j.name)}</span>
@@ -83,6 +102,7 @@ function renderTasks() {
         <span class="tag">${MODE_LABEL[j.mode] || j.mode}</span>
         <span>${esc(fmtTime(j.last_sync))}</span>
       </div>
+      ${bar}
     </div>`;
   }).join("");
   list.querySelectorAll(".task-item").forEach((el) => {
@@ -135,6 +155,45 @@ function renderDetail() {
     <div class="muted">${esc(job.last_result || "尚无同步记录")}</div>`;
 }
 
+/* ------------------------------------------------------------ 实时进度 */
+
+function renderProgress() {
+  const job = findJob(selectedId);
+  const panel = $("liveProgress");
+  if (!job || !job.running) { panel.classList.add("hidden"); return; }
+  const p = job.progress || {};
+  panel.classList.remove("hidden");
+  $("lpPhase").textContent = PHASE_LABEL[p.phase] || p.phase || "处理中";
+  const total = p.total || 0, done = p.done || 0;
+  $("lpCount").textContent = total > 0
+    ? `${done} / ${total} 项 · ${Math.min(100, Math.round(done / total * 100))}%`
+    : (p.elapsed ? `已用时 ${p.elapsed} 秒` : "");
+  $("lpFill").style.width = total > 0 ? (Math.min(100, done / total * 100) + "%") : "4%";
+  const side = p.side ? `目录 ${String(p.side).toUpperCase()} · ` : "";
+  const kind = p.kind ? (KIND_LABEL[p.kind] || p.kind) + " " : "";
+  $("lpCurrent").textContent = p.current ? (side + kind + p.current) : (p.detail || "");
+  $("lpDetail").textContent = p.elapsed ? `已运行 ${p.elapsed} 秒` : "";
+}
+
+function syncLogFilter() {
+  const sel = $("logFilter");
+  if (!sel) return;
+  const ids = state.jobs.map((j) => j.id);
+  // 移除已删除任务的选项
+  Array.from(sel.options).forEach((o) => {
+    if (o.value && !ids.includes(o.value)) sel.removeChild(o);
+  });
+  // 添加新任务选项
+  state.jobs.forEach((j) => {
+    if (!Array.from(sel.options).some((o) => o.value === j.id)) {
+      const opt = document.createElement("option");
+      opt.value = j.id;
+      opt.textContent = j.name;
+      sel.appendChild(opt);
+    }
+  });
+}
+
 /* ------------------------------------------------------------ 日志 */
 
 async function loadLogs() {
@@ -147,12 +206,25 @@ async function loadLogs() {
     for (const item of data.items) {
       const div = document.createElement("div");
       div.className = "l-" + item.level;
+      const m = /^\[([^\]]+)\]/.exec(item.msg || "");
+      if (m) div.dataset.job = m[1];
       div.textContent = `[${item.time}] [${item.level}] ${item.msg}`;
       box.appendChild(div);
     }
     while (box.childNodes.length > 2500) box.removeChild(box.firstChild);
+    applyLogFilter();
     if (atBottom) box.scrollTop = box.scrollHeight;
   } catch (e) { console.error(e); }
+}
+
+function applyLogFilter() {
+  const sel = $("logFilter");
+  if (!sel) return;
+  const name = sel.value ? (findJob(sel.value)?.name || "") : "";
+  for (const div of $("logBox").children) {
+    if (!name) { div.style.display = ""; continue; }
+    div.style.display = div.dataset.job === name ? "" : "none";
+  }
 }
 
 /* ------------------------------------------------------------ 同步操作 */
@@ -443,6 +515,7 @@ function bind() {
   });
 
   $("btnClearLog").addEventListener("click", () => { $("logBox").innerHTML = ""; });
+  $("logFilter").addEventListener("change", applyLogFilter);
   $("btnSaveSettings").addEventListener("click", saveSettings);
   $("btnExport").addEventListener("click", () => { window.location.href = "/api/config"; });
   $("btnImport").addEventListener("click", () => $("importFile").click());

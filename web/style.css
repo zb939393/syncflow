@@ -198,6 +198,45 @@ legend { font-size: 13px; font-weight: 600; padding: 0 6px; color: #344054; }
 .archive-steps li.fail { color: var(--danger); }
 .empty.small { padding: 22px; text-align: center; color: var(--muted); font-size: 12px; }
 .btn.tiny { padding: 2px 8px; font-size: 11px; }
+/* 实时同步进度：任务卡片 */
+.task-progress { margin-top: 8px; }
+.task-progress-fill {
+  height: 4px; background: var(--accent); border-radius: 3px;
+  transition: width .25s ease;
+}
+.task-progress::before {
+  content: ""; display: block; height: 4px; margin-bottom: -4px;
+  background: #e8ecf3; border-radius: 3px;
+}
+.task-progress-text {
+  margin-top: 5px; font-size: 11px; color: var(--warn);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
+/* 实时同步进度：详情面板 */
+.live-progress {
+  margin-bottom: 18px; padding: 14px 16px; border: 1px solid #f0d9b5;
+  background: #fffaf2; border-radius: 10px;
+}
+.lp-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 9px; }
+.lp-phase { font-weight: 600; color: var(--warn); font-size: 13px; }
+.lp-count { font-size: 12px; color: var(--muted); }
+.lp-bar { height: 8px; background: #f3e3c8; border-radius: 5px; overflow: hidden; }
+.lp-fill {
+  height: 100%; background: linear-gradient(90deg, #f79009, #fbbf24);
+  border-radius: 5px; transition: width .25s ease; min-width: 2%;
+}
+.lp-current {
+  margin-top: 9px; font-size: 12px; color: var(--text);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  min-height: 18px;
+}
+.lp-detail { margin-top: 3px; font-size: 11px; color: var(--muted); }
+.log-filter {
+  border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px;
+  font-size: 12px; background: var(--panel); color: var(--text);
+}
+
 @media (max-width: 900px) {
   .layout { grid-template-columns: 1fr; height: auto; }
   .grid { grid-template-columns: 1fr; }
